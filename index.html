@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>分子構造 ビューアー クイズ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .choice-btn {
+    padding: 10px 16px; border-radius: 12px; border: 2px solid #c7d2fe;
+    background: white; cursor: pointer; font-size: 0.9rem; font-weight: 600;
+    text-align: left; transition: all 0.2s; color: #1e1b4b;
+  }
+  .choice-btn:hover { background: #eef2ff; border-color: #818cf8; }
+  .choice-btn.correct { background: #d1fae5; border-color: #10b981; color: #065f46; }
+  .choice-btn.wrong   { background: #fee2e2; border-color: #ef4444; color: #991b1b; }
+  .choice-btn:disabled { cursor: default; }
+  .atom { font-weight: bold; }
+  .score-bar { height: 8px; border-radius: 4px; background: #e0e7ff; transition: width 0.3s; }
+  .score-fill { height: 100%; border-radius: 4px; background: linear-gradient(90deg,#6366f1,#8b5cf6); transition: width 0.5s; }
+  @keyframes pop { 0%{transform:scale(1)} 50%{transform:scale(1.08)} 100%{transform:scale(1)} }
+  .pop { animation: pop 0.3s ease; }
+</style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 flex flex-col items-center p-4">
+
+<div class="w-full max-w-xl">
+  <div class="text-center mb-4">
+    <h1 class="text-3xl font-bold text-teal-800 mb-1">分子構造 ビューアー クイズ</h1>
+    <p class="text-teal-500 text-sm">構造式を見てIUPAC名（一般名）を当てよう！</p>
+  </div>
+
+  <!-- Score area -->
+  <div class="bg-white rounded-xl shadow px-4 py-3 mb-4">
+    <div class="flex justify-between text-sm font-bold mb-1">
+      <span class="text-indigo-600">スコア: <span id="score">0</span> / <span id="total-q">10</span></span>
+      <span class="text-gray-400">問題 <span id="q-num">1</span> / <span id="q-max">10</span></span>
+      <span class="text-teal-600">ベスト: <span id="best-score">-</span></span>
+    </div>
+    <div class="score-bar"><div class="score-fill" id="score-bar" style="width:0%"></div></div>
+  </div>
+
+  <!-- Quiz card -->
+  <div class="bg-white rounded-2xl shadow-lg p-6 mb-4">
+    <!-- Molecule SVG -->
+    <div class="flex justify-center mb-4" id="molecule-container">
+      <svg id="mol-svg" width="280" height="200" viewBox="0 0 280 200" role="img" aria-label="分子構造式"></svg>
+    </div>
+
+    <!-- Formula display -->
+    <div class="text-center mb-4">
+      <span class="bg-indigo-50 text-indigo-700 font-mono font-bold text-lg px-4 py-1 rounded-xl" id="formula"></span>
+    </div>
+
+    <!-- Question -->
+    <div class="text-center font-semibold text-gray-700 mb-4" id="question-text">この分子のIUPAC名（一般名）はどれ？</div>
+
+    <!-- Choices -->
+    <div class="flex flex-col gap-2" id="choices" role="group" aria-label="選択肢"></div>
+
+    <!-- Result message -->
+    <div id="result-msg" class="hidden mt-3 text-center font-bold text-lg"></div>
+
+    <!-- Explanation -->
+    <div id="explanation" class="hidden mt-3 p-3 bg-teal-50 rounded-xl text-sm text-teal-800"></div>
+  </div>
+
+  <!-- Navigation -->
+  <div class="flex gap-3 justify-center">
+    <button onclick="nextQuestion()" id="next-btn" class="hidden bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-2.5 rounded-xl shadow transition" aria-label="次の問題">次の問題 →</button>
+    <button onclick="restartQuiz()" id="restart-btn" class="hidden bg-teal-600 hover:bg-teal-700 text-white font-bold px-6 py-2.5 rounded-xl shadow transition" aria-label="もう一度">🔄 もう一度</button>
+  </div>
+</div>
+
+<script>
+// Molecule database
+const MOLECULES = [
+  {
+    name: "水（Water）",
+    formula: "H₂O",
+    iupac: "酸化水素",
+    alternatives: ["水素化酸素","過酸化水素","水酸化ナトリウム","硫酸"],
+    explanation: "H₂Oは水分子。2つの水素原子が1つの酸素原子に共有結合した折れ線形構造（結合角104.5°）です。",
+    draw: (svg) => drawWater(svg)
+  },
+  {
+    name: "二酸化炭素（Carbon Dioxide）",
+    formula: "CO₂",
+    iupac: "二酸化炭素",
+    alternatives: ["一酸化炭素","炭酸ガス水素","酸化炭素(II)","三酸化炭素"],
+    explanation: "CO₂は直線形構造。炭素原子が2つの酸素原子と二重結合しています。温室効果ガスとして知られています。",
+    draw: (svg) => drawCO2(svg)
+  },
+  {
+    name: "メタン（Methane）",
+    formula: "CH₄",
+    iupac: "メタン",
+    alternatives: ["エタン","プロパン","ブタン","ペンタン"],
+    explanation: "CH₄は最も単純なアルカン。炭素1つと水素4つが正四面体構造を形成します（結合角109.5°）。",
+    draw: (svg) => drawMethane(svg)
+  },
+  {
+    name: "エタノール（Ethanol）",
+    formula: "C₂H₅OH",
+    iupac: "エタノール",
+    alternatives: ["メタノール","プロパノール","アセトン","酢酸"],
+    explanation: "C₂H₅OHはアルコール飲料の主成分。エチル基（C₂H₅）にヒドロキシ基（-OH）が結合した構造です。",
+    draw: (svg) => drawEthanol(svg)
+  },
+  {
+    name: "グルコース（Glucose）",
+    formula: "C₆H₁₂O₆",
+    iupac: "グルコース",
+    alternatives: ["フルクトース","ガラクトース","スクロース","デキストロース（別名）"],
+    explanation: "C₆H₁₂O₆はブドウ糖とも呼ばれる単糖類。6員環構造（ピラノース形）が安定した形です。",
+    draw: (svg) => drawGlucose(svg)
+  },
+  {
+    name: "アンモニア（Ammonia）",
+    formula: "NH₃",
+    iupac: "アンモニア",
+    alternatives: ["窒化水素","亜硝酸","硝酸","亜鉛アンモニア"],
+    explanation: "NH₃は三角錐形構造。窒素原子に3つの水素と1つの孤立電子対があります（結合角107°）。",
+    draw: (svg) => drawAmmonia(svg)
+  },
+  {
+    name: "塩化水素（Hydrogen Chloride）",
+    formula: "HCl",
+    iupac: "塩化水素",
+    alternatives: ["塩酸（水溶液）","塩素ガス","フッ化水素","臭化水素"],
+    explanation: "HClは水素と塩素が共有結合した二原子分子。水に溶かすと塩酸になります（強酸）。",
+    draw: (svg) => drawHCl(svg)
+  },
+  {
+    name: "酢酸（Acetic Acid）",
+    formula: "CH₃COOH",
+    iupac: "エタン酸（酢酸）",
+    alternatives: ["プロパン酸","ギ酸","乳酸","クエン酸"],
+    explanation: "CH₃COOHは食酢の主成分。カルボキシ基（-COOH）を持つ最も単純なカルボン酸の一つです。",
+    draw: (svg) => drawAceticAcid(svg)
+  },
+  {
+    name: "メタノール（Methanol）",
+    formula: "CH₃OH",
+    iupac: "メタノール",
+    alternatives: ["エタノール","プロパノール","エタン","ホルムアルデヒド"],
+    explanation: "CH₃OHは木精とも呼ばれるアルコール。エタノールと似た構造ですが、炭素が1つだけで毒性があります。",
+    draw: (svg) => drawMethanol(svg)
+  },
+  {
+    name: "ベンゼン（Benzene）",
+    formula: "C₆H₆",
+    iupac: "ベンゼン",
+    alternatives: ["シクロヘキサン","トルエン","フェノール","キシレン"],
+    explanation: "C₆H₆は正六角形の芳香族化合物。6つの炭素原子が交互二重結合（共鳴構造）でつながった平面分子です。",
+    draw: (svg) => drawBenzene(svg)
+  },
+  {
+    name: "窒素（Dinitrogen）",
+    formula: "N₂",
+    iupac: "窒素",
+    alternatives: ["一酸化窒素","二酸化窒素","亜硝酸","硝酸"],
+    explanation: "N₂は大気の約78%を占める二原子分子。3重結合（N≡N）で結ばれた非常に安定した分子です。",
+    draw: (svg) => drawN2(svg)
+  },
+  {
+    name: "酸素（Dioxygen）",
+    formula: "O₂",
+    iupac: "酸素",
+    alternatives: ["オゾン","二酸化窒素","過酸化水素","一酸化炭素"],
+    explanation: "O₂は大気の約21%を占める二原子分子。2重結合（O=O）で結ばれており、生命の呼吸に不可欠です。",
+    draw: (svg) => drawO2(svg)
+  },
+  {
+    name: "塩化ナトリウム（Sodium Chloride）",
+    formula: "NaCl",
+    iupac: "塩化ナトリウム",
+    alternatives: ["塩化カリウム","塩化カルシウム","炭酸ナトリウム","硫酸ナトリウム"],
+    explanation: "NaClは食卓塩。ナトリウムイオン（Na⁺）と塩化物イオン（Cl⁻）がイオン結合した結晶性化合物です。",
+    draw: (svg) => drawNaCl(svg)
+  },
+  {
+    name: "エチレン（Ethylene）",
+    formula: "C₂H₄",
+    iupac: "エテン（エチレン）",
+    alternatives: ["アセチレン","プロペン","ブテン","エタン"],
+    explanation: "C₂H₄は2つの炭素が二重結合（C=C）した平面形の分子。植物ホルモンとして果実の熟成を促します。",
+    draw: (svg) => drawEthylene(svg)
+  },
+  {
+    name: "アセチレン（Acetylene）",
+    formula: "C₂H₂",
+    iupac: "エチン（アセチレン）",
+    alternatives: ["エチレン","エタン","プロペン","ブタジエン"],
+    explanation: "C₂H₂は2つの炭素が三重結合（C≡C）した直線形分子。溶接・切断用燃料として利用されます。",
+    draw: (svg) => drawAcetylene(svg)
+  },
+  {
+    name: "ホルムアルデヒド（Formaldehyde）",
+    formula: "HCHO",
+    iupac: "メタナール（ホルムアルデヒド）",
+    alternatives: ["アセトアルデヒド","アセトン","プロパナール","ブタナール"],
+    explanation: "HCHOは最も単純なアルデヒド。炭素が酸素と二重結合（C=O）した平面形の分子です。防腐剤として使われます。",
+    draw: (svg) => drawFormaldehyde(svg)
+  },
+  {
+    name: "アセトン（Acetone）",
+    formula: "CH₃COCH₃",
+    iupac: "プロパン-2-オン（アセトン）",
+    alternatives: ["ブタノン","酢酸エチル","ジエチルエーテル","テトラヒドロフラン"],
+    explanation: "CH₃COCH₃は最も単純なケトン。ケトン基（C=O）が2つのメチル基に挟まれた構造です。溶剤として広く使われます。",
+    draw: (svg) => drawAcetone(svg)
+  },
+  {
+    name: "過酸化水素（Hydrogen Peroxide）",
+    formula: "H₂O₂",
+    iupac: "過酸化水素",
+    alternatives: ["水","硫酸","塩酸","ヒドロ過酸化物"],
+    explanation: "H₂O₂はH-O-O-Hの構造を持つ。O-O結合（過酸化結合）があり、分解するとO₂と水を生成します。漂白剤に使用。",
+    draw: (svg) => drawH2O2(svg)
+  },
+  {
+    name: "塩素（Dichlorine）",
+    formula: "Cl₂",
+    iupac: "塩素",
+    alternatives: ["フッ素","臭素","ヨウ素","酸素"],
+    explanation: "Cl₂は2つの塩素原子が共有結合した二原子分子。黄緑色の有毒ガスで、水道水の消毒に使われます。",
+    draw: (svg) => drawCl2(svg)
+  },
+  {
+    name: "硫酸（Sulfuric Acid）",
+    formula: "H₂SO₄",
+    iupac: "硫酸",
+    alternatives: ["塩酸","硝酸","リン酸","フッ酸"],
+    explanation: "H₂SO₄は強酸の代表。硫黄原子が4つの酸素と結合した正四面体を基本構造に持ち、2つのヒドロキシ基を含みます。",
+    draw: (svg) => drawH2SO4(svg)
+  }
+];
+
+// SVG drawing functions
+function clearSVG(svg) { while(svg.firstChild) svg.removeChild(svg.firstChild); }
+
+function text(svg, x, y, t, opts={}) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg','text');
+  el.setAttribute('x',x); el.setAttribute('y',y);
+  el.setAttribute('text-anchor','middle'); el.setAttribute('dominant-baseline','middle');
+  el.setAttribute('font-family','monospace'); el.setAttribute('font-size', opts.size||16);
+  el.setAttribute('font-weight', opts.weight||'bold'); el.setAttribute('fill', opts.fill||'#1e1b4b');
+  el.textContent = t; svg.appendChild(el); return el;
+}
+
+function line(svg, x1,y1,x2,y2, opts={}) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg','line');
+  el.setAttribute('x1',x1);el.setAttribute('y1',y1);el.setAttribute('x2',x2);el.setAttribute('y2',y2);
+  el.setAttribute('stroke',opts.color||'#374151'); el.setAttribute('stroke-width',opts.width||2);
+  if(opts.dasharray) el.setAttribute('stroke-dasharray',opts.dasharray);
+  svg.appendChild(el); return el;
+}
+
+function circle(svg,cx,cy,r,fill,stroke) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg','circle');
+  el.setAttribute('cx',cx);el.setAttribute('cy',cy);el.setAttribute('r',r);
+  el.setAttribute('fill',fill);el.setAttribute('stroke',stroke||'none');el.setAttribute('stroke-width',2);
+  svg.appendChild(el); return el;
+}
+
+function atom(svg,x,y,sym,clr,r=18) {
+  circle(svg,x,y,r,clr,'white');
+  text(svg,x,y+1,sym,{fill:'white',size:r>14?14:11,weight:'bold'});
+}
+
+function bond(svg,x1,y1,x2,y2,order=1,color='#555') {
+  if(order===1) { line(svg,x1,y1,x2,y2,{color,width:2.5}); return; }
+  // double bond: two parallel lines
+  const dx=y2-y1, dy=x1-x2;
+  const len=Math.sqrt(dx*dx+dy*dy)||1;
+  const ox=dx/len*3, oy=dy/len*3;
+  if(order>=2) {
+    line(svg,x1-ox,y1-oy,x2-ox,y2-oy,{color,width:2});
+    line(svg,x1+ox,y1+oy,x2+ox,y2+oy,{color,width:2});
+  }
+  if(order===3) {
+    line(svg,x1,y1,x2,y2,{color,width:1.5,dasharray:'4,2'});
+  }
+}
+
+function drawWater(svg) {
+  clearSVG(svg);
+  // O center, H left, H right
+  const ox=140,oy=100;
+  bond(svg,ox,oy,ox-55,oy+40,1);
+  bond(svg,ox,oy,ox+55,oy+40,1);
+  atom(svg,ox-55,oy+40,'H','#6366f1');
+  atom(svg,ox+55,oy+40,'H','#6366f1');
+  atom(svg,ox,oy,'O','#ef4444');
+  text(svg,140,165,'H₂O  (折れ線形)',{size:13,fill:'#6b7280'});
+}
+
+function drawCO2(svg) {
+  clearSVG(svg);
+  const cy=100;
+  bond(svg,70,cy,140,cy,2,'#6b7280'); bond(svg,140,cy,210,cy,2,'#6b7280');
+  atom(svg,70,cy,'O','#ef4444');
+  atom(svg,140,cy,'C','#374151',22);
+  atom(svg,210,cy,'O','#ef4444');
+  text(svg,140,160,'CO₂  (直線形)',{size:13,fill:'#6b7280'});
+}
+
+function drawMethane(svg) {
+  clearSVG(svg);
+  const cx=140,cy=100;
+  bond(svg,cx,cy,cx,cy-55,1);
+  bond(svg,cx,cy,cx+50,cy+35,1);
+  bond(svg,cx,cy,cx-50,cy+35,1);
+  bond(svg,cx,cy,cx,cy+18,1); // back H (dashed)
+  atom(svg,cx,cy-55,'H','#6366f1');
+  atom(svg,cx+50,cy+35,'H','#6366f1');
+  atom(svg,cx-50,cy+35,'H','#6366f1');
+  atom(svg,cx,cy+18,'H','#818cf8',12);
+  atom(svg,cx,cy,'C','#374151',22);
+  text(svg,140,168,'CH₄  (正四面体形)',{size:13,fill:'#6b7280'});
+}
+
+function drawEthanol(svg) {
+  clearSVG(svg);
+  // CH3 - CH2 - OH
+  bond(svg,50,100,110,100,1);
+  bond(svg,110,100,170,100,1);
+  bond(svg,170,100,230,100,1);
+  atom(svg,50,100,'C','#374151',20);
+  atom(svg,110,100,'C','#374151',20);
+  atom(svg,170,100,'O','#ef4444');
+  atom(svg,230,100,'H','#6366f1',15);
+  text(svg,50,130,'CH₃',{size:11,fill:'#374151'});
+  text(svg,110,130,'CH₂',{size:11,fill:'#374151'});
+  text(svg,140,165,'C₂H₅OH  (エタノール)',{size:13,fill:'#6b7280'});
+}
+
+function drawGlucose(svg) {
+  clearSVG(svg);
+  // 6-membered ring
+  const cx=140,cy=95,r=55;
+  const pts=[];
+  for(let i=0;i<6;i++) { const a=-Math.PI/2+i*Math.PI/3; pts.push({x:cx+r*Math.cos(a),y:cy+r*Math.sin(a)}); }
+  for(let i=0;i<6;i++) { const n=(i+1)%6; bond(svg,pts[i].x,pts[i].y,pts[n].x,pts[n].y,1,'#6b7280'); }
+  pts.forEach((p,i)=>atom(svg,p.x,p.y,i===0?'O':'C',i===0?'#ef4444':'#374151',16));
+  // OH groups
+  text(svg,cx+r+20,cy-30,'OH',{size:10,fill:'#ef4444'});
+  text(svg,140,170,'C₆H₁₂O₆  (グルコース)',{size:13,fill:'#6b7280'});
+}
+
+function drawAmmonia(svg) {
+  clearSVG(svg);
+  const nx=140,ny=95;
+  bond(svg,nx,ny,nx-50,ny+50,1);
+  bond(svg,nx,ny,nx+50,ny+50,1);
+  bond(svg,nx,ny,nx,ny+60,1);
+  atom(svg,nx-50,ny+50,'H','#6366f1');
+  atom(svg,nx+50,ny+50,'H','#6366f1');
+  atom(svg,nx,ny+60,'H','#6366f1');
+  atom(svg,nx,ny,'N','#2563eb',22);
+  text(svg,140,175,'NH₃  (三角錐形)',{size:13,fill:'#6b7280'});
+}
+
+function drawHCl(svg) {
+  clearSVG(svg);
+  bond(svg,80,100,200,100,1,'#6b7280');
+  atom(svg,80,100,'H','#6366f1');
+  atom(svg,200,100,'Cl','#16a34a',22);
+  text(svg,140,155,'HCl  (直線形)',{size:13,fill:'#6b7280'});
+}
+
+function drawAceticAcid(svg) {
+  clearSVG(svg);
+  bond(svg,50,100,110,100,1);
+  bond(svg,110,100,160,100,1);
+  bond(svg,160,100,200,70,2);
+  bond(svg,160,100,200,130,1);
+  bond(svg,200,130,240,130,1);
+  atom(svg,50,100,'C','#374151',18);
+  atom(svg,110,100,'C','#374151',18);
+  atom(svg,200,70,'O','#ef4444',16);
+  atom(svg,200,130,'O','#ef4444',16);
+  atom(svg,240,130,'H','#6366f1',14);
+  text(svg,55,125,'CH₃',{size:10,fill:'#374151'});
+  text(svg,140,165,'CH₃COOH  (酢酸)',{size:13,fill:'#6b7280'});
+}
+
+function drawMethanol(svg) {
+  clearSVG(svg);
+  bond(svg,90,100,160,100,1);
+  bond(svg,160,100,220,100,1);
+  atom(svg,90,100,'C','#374151',20);
+  atom(svg,160,100,'O','#ef4444');
+  atom(svg,220,100,'H','#6366f1');
+  text(svg,90,130,'CH₃',{size:11,fill:'#374151'});
+  text(svg,140,160,'CH₃OH  (メタノール)',{size:13,fill:'#6b7280'});
+}
+
+function drawBenzene(svg) {
+  clearSVG(svg);
+  const cx=140,cy=98,r=52;
+  const pts=[];
+  for(let i=0;i<6;i++){const a=-Math.PI/2+i*Math.PI/3;pts.push({x:cx+r*Math.cos(a),y:cy+r*Math.sin(a)});}
+  for(let i=0;i<6;i++){const n=(i+1)%6;bond(svg,pts[i].x,pts[i].y,pts[n].x,pts[n].y,i%2===0?2:1,'#6b7280');}
+  pts.forEach(p=>atom(svg,p.x,p.y,'C','#374151',14));
+  text(svg,140,172,'C₆H₆  (ベンゼン)',{size:13,fill:'#6b7280'});
+}
+
+function drawN2(svg) {
+  clearSVG(svg);
+  bond(svg,80,100,200,100,3,'#2563eb');
+  atom(svg,80,100,'N','#2563eb',20);
+  atom(svg,200,100,'N','#2563eb',20);
+  text(svg,140,155,'N₂  (三重結合)',{size:13,fill:'#6b7280'});
+}
+
+function drawO2(svg) {
+  clearSVG(svg);
+  bond(svg,80,100,200,100,2,'#ef4444');
+  atom(svg,80,100,'O','#ef4444');
+  atom(svg,200,100,'O','#ef4444');
+  text(svg,140,155,'O₂  (二重結合)',{size:13,fill:'#6b7280'});
+}
+
+function drawNaCl(svg) {
+  clearSVG(svg);
+  // Ionic - show as ions
+  atom(svg,90,100,'Na⁺','#f59e0b',24);
+  atom(svg,190,100,'Cl⁻','#16a34a',24);
+  // dashed bond
+  line(svg,115,100,165,100,{color:'#9ca3af',width:2,dasharray:'5,4'});
+  text(svg,140,155,'NaCl  (イオン結合)',{size:13,fill:'#6b7280'});
+}
+
+function drawEthylene(svg) {
+  clearSVG(svg);
+  bond(svg,90,100,190,100,2,'#6b7280');
+  atom(svg,90,100,'C','#374151',20);
+  atom(svg,190,100,'C','#374151',20);
+  bond(svg,90,100,50,70,1); bond(svg,90,100,50,130,1);
+  bond(svg,190,100,230,70,1); bond(svg,190,100,230,130,1);
+  atom(svg,50,70,'H','#6366f1',14); atom(svg,50,130,'H','#6366f1',14);
+  atom(svg,230,70,'H','#6366f1',14); atom(svg,230,130,'H','#6366f1',14);
+  text(svg,140,170,'C₂H₄  (平面形)',{size:13,fill:'#6b7280'});
+}
+
+function drawAcetylene(svg) {
+  clearSVG(svg);
+  bond(svg,70,100,90,100,1,'#6b7280');
+  bond(svg,90,100,190,100,3,'#6b7280');
+  bond(svg,190,100,210,100,1,'#6b7280');
+  atom(svg,70,100,'H','#6366f1',14);
+  atom(svg,90,100,'C','#374151',20);
+  atom(svg,190,100,'C','#374151',20);
+  atom(svg,210,100,'H','#6366f1',14);
+  text(svg,140,155,'C₂H₂  (直線形)',{size:13,fill:'#6b7280'});
+}
+
+function drawFormaldehyde(svg) {
+  clearSVG(svg);
+  bond(svg,140,100,140,60,2,'#6b7280');
+  bond(svg,140,100,90,140,1);
+  bond(svg,140,100,190,140,1);
+  atom(svg,140,60,'O','#ef4444');
+  atom(svg,140,100,'C','#374151',20);
+  atom(svg,90,140,'H','#6366f1');
+  atom(svg,190,140,'H','#6366f1');
+  text(svg,140,175,'HCHO  (平面形)',{size:13,fill:'#6b7280'});
+}
+
+function drawAcetone(svg) {
+  clearSVG(svg);
+  bond(svg,60,110,120,110,1);
+  bond(svg,120,110,180,110,1);
+  bond(svg,120,110,120,65,2,'#6b7280');
+  bond(svg,180,110,240,110,1);
+  atom(svg,60,110,'C','#374151',18);
+  atom(svg,120,110,'C','#374151',20);
+  atom(svg,120,65,'O','#ef4444');
+  atom(svg,180,110,'C','#374151',18);
+  atom(svg,240,110,'H','#6366f1',14);
+  text(svg,60,135,'CH₃',{size:10,fill:'#374151'});
+  text(svg,230,135,'CH₃',{size:10,fill:'#374151'});
+  text(svg,140,170,'CH₃COCH₃  (アセトン)',{size:13,fill:'#6b7280'});
+}
+
+function drawH2O2(svg) {
+  clearSVG(svg);
+  bond(svg,60,100,120,100,1);
+  bond(svg,120,100,180,100,1,'#ef4444');
+  bond(svg,180,100,240,100,1);
+  atom(svg,60,100,'H','#6366f1');
+  atom(svg,120,100,'O','#ef4444');
+  atom(svg,180,100,'O','#ef4444');
+  atom(svg,240,100,'H','#6366f1');
+  text(svg,140,155,'H₂O₂  (過酸化水素)',{size:13,fill:'#6b7280'});
+}
+
+function drawCl2(svg) {
+  clearSVG(svg);
+  bond(svg,80,100,200,100,1,'#16a34a');
+  atom(svg,80,100,'Cl','#16a34a',22);
+  atom(svg,200,100,'Cl','#16a34a',22);
+  text(svg,140,155,'Cl₂  (直線形)',{size:13,fill:'#6b7280'});
+}
+
+function drawH2SO4(svg) {
+  clearSVG(svg);
+  const cx=140,cy=95;
+  atom(svg,cx,cy,'S','#f59e0b',20);
+  bond(svg,cx,cy,cx,cy-45,2,'#6b7280');
+  bond(svg,cx,cy,cx,cy+45,2,'#6b7280');
+  bond(svg,cx,cy,cx-50,cy,1);
+  bond(svg,cx,cy,cx+50,cy,1);
+  atom(svg,cx,cy-45,'O','#ef4444',16);
+  atom(svg,cx,cy+45,'O','#ef4444',16);
+  const ox1=cx-50,ox2=cx+50;
+  atom(svg,ox1,cy,'O','#ef4444',16);
+  atom(svg,ox2,cy,'O','#ef4444',16);
+  bond(svg,ox1,cy,ox1-28,cy,1);
+  bond(svg,ox2,cy,ox2+28,cy,1);
+  atom(svg,ox1-28,cy,'H','#6366f1',12);
+  atom(svg,ox2+28,cy,'H','#6366f1',12);
+  text(svg,140,168,'H₂SO₄  (硫酸)',{size:13,fill:'#6b7280'});
+}
+
+// Quiz logic
+const STORAGE_KEY = 'molecule-quiz';
+let questions = [];
+let qIdx = 0;
+let score = 0;
+let answered = false;
+const Q_COUNT = 10;
+
+function loadStorage() { try { return JSON.parse(localStorage.getItem(STORAGE_KEY))||{}; } catch { return {}; } }
+function saveStorage(d) { try { localStorage.setItem(STORAGE_KEY,JSON.stringify(d)); } catch {} }
+
+function shuffle(arr) { const a=[...arr]; for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
+
+function startQuiz() {
+  questions = shuffle([...MOLECULES]).slice(0, Q_COUNT);
+  qIdx = 0; score = 0; answered = false;
+  document.getElementById('next-btn').classList.add('hidden');
+  document.getElementById('restart-btn').classList.add('hidden');
+  document.getElementById('total-q').textContent = Q_COUNT;
+  document.getElementById('q-max').textContent = Q_COUNT;
+  updateScoreBar();
+  const st = loadStorage();
+  document.getElementById('best-score').textContent = st.best !== undefined ? `${st.best}/${Q_COUNT}` : '-';
+  showQuestion();
+}
+
+function updateScoreBar() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('q-num').textContent = qIdx + 1;
+  document.getElementById('score-bar').style.width = `${score/Q_COUNT*100}%`;
+}
+
+function showQuestion() {
+  answered = false;
+  const mol = questions[qIdx];
+  mol.draw(document.getElementById('mol-svg'));
+  document.getElementById('formula').textContent = mol.formula;
+  document.getElementById('result-msg').classList.add('hidden');
+  document.getElementById('explanation').classList.add('hidden');
+  document.getElementById('next-btn').classList.add('hidden');
+
+  // Build choices: correct + 3 wrong from alternatives or other molecules
+  const pool = [mol.iupac];
+  const alts = shuffle([...mol.alternatives]).slice(0,3);
+  pool.push(...alts);
+  const choices = shuffle(pool);
+
+  const choicesEl = document.getElementById('choices');
+  choicesEl.innerHTML = '';
+  choices.forEach(choice => {
+    const btn = document.createElement('button');
+    btn.className = 'choice-btn';
+    btn.textContent = choice;
+    btn.setAttribute('aria-label', `選択肢: ${choice}`);
+    btn.onclick = () => selectChoice(btn, choice, mol);
+    choicesEl.appendChild(btn);
+  });
+  updateScoreBar();
+}
+
+function selectChoice(btn, choice, mol) {
+  if (answered) return;
+  answered = true;
+  const isCorrect = choice === mol.iupac;
+  if (isCorrect) { score++; btn.classList.add('correct'); }
+  else { btn.classList.add('wrong'); }
+
+  // Show correct answer
+  document.querySelectorAll('.choice-btn').forEach(b => {
+    b.disabled = true;
+    if (b.textContent === mol.iupac) b.classList.add('correct');
+  });
+
+  const msg = document.getElementById('result-msg');
+  msg.textContent = isCorrect ? '🎉 正解！' : `❌ 不正解。正解は「${mol.iupac}」`;
+  msg.className = `mt-3 text-center font-bold text-lg ${isCorrect?'text-green-600':'text-red-600'}`;
+  msg.classList.remove('hidden');
+  msg.classList.add('pop');
+
+  const exp = document.getElementById('explanation');
+  exp.textContent = mol.explanation;
+  exp.classList.remove('hidden');
+
+  updateScoreBar();
+
+  if (qIdx + 1 < Q_COUNT) {
+    document.getElementById('next-btn').classList.remove('hidden');
+  } else {
+    // End of quiz
+    setTimeout(showResult, 1500);
+  }
+}
+
+function nextQuestion() {
+  qIdx++;
+  if (qIdx >= Q_COUNT) { showResult(); return; }
+  showQuestion();
+}
+
+function showResult() {
+  const mol_svg = document.getElementById('mol-svg');
+  clearSVG(mol_svg);
+  text(mol_svg, 140, 90, '🏆', {size:50});
+  text(mol_svg, 140, 150, `${score} / ${Q_COUNT}`, {size:24,fill:'#4f46e5'});
+
+  document.getElementById('formula').textContent = '';
+  document.getElementById('question-text').textContent = `クイズ終了！ スコア: ${score} / ${Q_COUNT}`;
+  document.getElementById('choices').innerHTML = '';
+  document.getElementById('result-msg').classList.add('hidden');
+  document.getElementById('explanation').classList.add('hidden');
+  document.getElementById('next-btn').classList.add('hidden');
+  document.getElementById('restart-btn').classList.remove('hidden');
+
+  const st = loadStorage();
+  if (st.best === undefined || score > st.best) { st.best = score; saveStorage(st); }
+  document.getElementById('best-score').textContent = `${st.best}/${Q_COUNT}`;
+}
+
+function restartQuiz() { startQuiz(); }
+
+startQuiz();
+</script>
+</body>
+</html>
